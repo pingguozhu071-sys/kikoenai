@@ -3,10 +3,12 @@
  * 播放列表 —— 列出账号下的所有列表，可新建、删除、查看里面的作品。
  * 收藏夹本身也是其中一个列表（默认 mark playlist）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import UiIcon from '../components/UiIcon.vue'
 import WorkCard from '../components/WorkCard.vue'
-import { createPlaylist, deletePlaylist, getPlaylistWorks, getPlaylists } from '../api/client'
+import {
+  createPlaylist, deletePlaylist, getPlaylistWorks, getPlaylists, type PlaylistPrivacy,
+} from '../api/client'
 import type { PlaylistMeta, Work } from '../api/types'
 import { useSession } from '../stores/session'
 import { toast } from '../stores/toast'
@@ -17,28 +19,55 @@ const session = useSession
 const loading = ref(false)
 const lists = ref<PlaylistMeta[]>([])
 const newName = ref('')
+const privacy = ref<PlaylistPrivacy>(0)
 const creating = ref(false)
+
+/** 与服务端枚举一致：0 私享 / 1 不公开 / 2 公开 */
+const PRIVACY_OPTIONS: { value: PlaylistPrivacy; label: string; desc: string }[] = [
+  { value: 0, label: '私享', desc: '只有自己可见' },
+  { value: 1, label: '不公开', desc: '知道链接的人可以看' },
+  { value: 2, label: '公开', desc: '所有人可见' },
+]
 
 const active = ref<PlaylistMeta | null>(null)
 const works = ref<Work[]>([])
 const worksLoading = ref(false)
 
 const isLoggedIn = computed(() => session.loggedIn)
+const privacyHint = computed(() => PRIVACY_OPTIONS.find((p) => p.value === privacy.value)?.desc ?? '')
+
+let loadSeq = 0
+let openSeq = 0
+
+function workCountOf(list: PlaylistMeta): number {
+  const n = Number(list.works_count ?? list.workCount ?? list.works?.length ?? 0)
+  return Number.isFinite(n) ? n : 0
+}
+
+function privacyLabel(list: PlaylistMeta): string {
+  const p = list.privacy
+  if (p === 2 || p === 'public') return '公开'
+  if (p === 1 || p === 'known') return '不公开'
+  return '私享'
+}
 
 async function load() {
-  if (!isLoggedIn.value) return
+  if (!isLoggedIn.value) { lists.value = []; return }
+  const seq = ++loadSeq
   loading.value = true
   try {
     // __SYS_PLAYLIST_MARKED / _LIKED 是服务端自建的收藏夹，不能当普通列表展示或删除
-    lists.value = (await getPlaylists()).filter((p) => !String(p.name || '').startsWith('__SYS'))
+    const next = (await getPlaylists()).filter((p) => !String(p.name || '').startsWith('__SYS'))
+    if (seq === loadSeq) lists.value = next
   } catch (e) {
-    toast(`加载播放列表失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    if (seq === loadSeq) toast(`加载播放列表失败：${e instanceof Error ? e.message : String(e)}`, 'error')
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
 async function open(list: PlaylistMeta) {
+  const seq = ++openSeq
   active.value = list
   works.value = []
   worksLoading.value = true
@@ -48,6 +77,7 @@ async function open(list: PlaylistMeta) {
     let page = 1
     for (;;) {
       const res = await getPlaylistWorks(list.id, page, 60)
+      if (seq !== openSeq || active.value?.id !== list.id) return
       all.push(...(res.works ?? []))
       const total = res.pagination?.totalCount ?? all.length
       if (!res.works?.length || all.length >= total || page > 50) break
@@ -55,13 +85,14 @@ async function open(list: PlaylistMeta) {
     }
     works.value = all
   } catch (e) {
-    toast(`读取列表失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    if (seq === openSeq) toast(`读取列表失败：${e instanceof Error ? e.message : String(e)}`, 'error')
   } finally {
-    worksLoading.value = false
+    if (seq === openSeq) worksLoading.value = false
   }
 }
 
 function back() {
+  openSeq++
   active.value = null
   works.value = []
 }
@@ -71,7 +102,7 @@ async function create() {
   if (!name) { toast('先填列表名称', 'info'); return }
   creating.value = true
   try {
-    await createPlaylist(name)
+    await createPlaylist(name, privacy.value)
     newName.value = ''
     toast('已创建播放列表', 'success')
     await load()
@@ -96,6 +127,13 @@ async function remove(list: PlaylistMeta) {
   }
 }
 
+watch(() => session.currentName, () => {
+  openSeq++
+  active.value = null
+  works.value = []
+  lists.value = []
+  if (isLoggedIn.value) void load()
+})
 onMounted(load)
 </script>
 
@@ -123,14 +161,20 @@ onMounted(load)
       <template v-else-if="!active">
         <div class="m3-card" style="margin-bottom: 16px">
           <div class="card-head"><UiIcon name="queue_music" :size="18" /> 新建播放列表</div>
-          <div class="tag-row" style="margin: 0">
+          <div class="tag-row" style="margin: 0; flex-wrap: wrap">
             <input
-              v-model="newName" class="text-field" style="max-width: 320px"
+              v-model="newName" class="text-field" style="max-width: 280px"
               placeholder="列表名称" spellcheck="false"
               @keydown.enter="create"
             />
-            <button class="filled-btn slim" :disabled="creating" @click="create">创建</button>
+            <button
+              v-for="p in PRIVACY_OPTIONS" :key="p.value"
+              class="chip" :class="{ plain: privacy !== p.value }"
+              :title="p.desc" @click="privacy = p.value"
+            >{{ p.label }}</button>
+            <button class="filled-btn slim" :disabled="creating || !newName.trim()" @click="create">创建</button>
           </div>
+          <div class="card-sub" style="margin-top: 8px">{{ privacyHint }}</div>
         </div>
 
         <div v-if="loading" class="empty-state" style="padding: 40px 0">加载中…</div>
@@ -145,9 +189,7 @@ onMounted(load)
             <div class="pl-main" @click="open(l)">
               <div class="pl-name">{{ l.name || `列表 ${l.id}` }}</div>
               <div class="card-sub">
-                {{ l.workCount ?? l.works?.length ?? 0 }} 部
-                <template v-if="l.privacy === 'public'"> · 公开</template>
-                <template v-else-if="l.privacy"> · 私密</template>
+                {{ workCountOf(l) }} 部 · {{ privacyLabel(l) }}
               </div>
             </div>
             <button class="icon-btn" title="删除列表" @click.stop="remove(l)">

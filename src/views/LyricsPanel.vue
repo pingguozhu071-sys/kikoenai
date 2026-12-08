@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 播放列表小橱窗（独立小窗，悬在歌词栏的汉堡键上方）
- * 实时取样背景 + 紧凑列表；点一行就交给主窗播放，然后自己收起。
+ * Windows 11 22H2+ 用原生 Acrylic；老系统退回实时取样背景。
  */
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import UiIcon from '../components/UiIcon.vue'
@@ -28,7 +28,7 @@ interface Bridge {
 const bridge = (window as unknown as { kikoeru?: Bridge }).kikoeru
 
 const glass = ref<HTMLCanvasElement | null>(null)
-useScreenBackdrop(glass, () => 'frosted')
+useScreenBackdrop(glass, () => 'liquid')
 
 const queue = ref<QueueState>({ items: [], index: -1, playing: false })
 const listEl = ref<HTMLElement | null>(null)

@@ -12,10 +12,11 @@
  */
 const {
   app, BrowserWindow, protocol, net, session, Tray, Menu, globalShortcut,
-  ipcMain, nativeImage, shell, dialog, screen, desktopCapturer,
+  ipcMain, nativeImage, shell, dialog, screen, desktopCapturer, clipboard,
 } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
+const { connect: tcpConnect } = require('node:net')
 const { pathToFileURL } = require('node:url')
 const { Readable, Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
@@ -143,7 +144,13 @@ const PROXY_CANDIDATES = [7897, 7890, 7891, 10809, 10808, 2080, 20171, 1080]
 /** 运行时实际使用的代理，供 UI 展示 */
 let activeProxy = ''
 
-process.env.KIKOERU_TARGET = API_TARGET
+/**
+ * 服务器地址通过 additionalArguments 传给 preload，不能写 process.env：
+ * app.relaunch() 会继承当前进程环境，写进去会让"重启后换服务器"永远被旧值覆盖。
+ */
+const TARGET_ARG = `--kikoeru-target=${API_TARGET}`
+
+const WINDOW_ARGS = [TARGET_ARG]
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -199,13 +206,13 @@ function readConfig() {
 function patchConfig(patch) {
   try {
     const p = configPath()
-    if (!p) return {}
+    if (!p) return null
     const next = { ...readConfig(), ...patch, savedAt: Date.now() }
     fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, JSON.stringify(next, null, 2))
     return next
   } catch {
-    return {}
+    return null
   }
 }
 
@@ -758,7 +765,7 @@ function portOpen(port, timeoutMs = 350) {
       try { socket.destroy() } catch { /* 忽略 */ }
       resolve(v)
     }
-    const socket = net.connect({ host: '127.0.0.1', port })
+    const socket = tcpConnect({ host: '127.0.0.1', port })
     socket.setTimeout(timeoutMs)
     socket.once('connect', () => done(true))
     socket.once('timeout', () => done(false))
@@ -1158,6 +1165,7 @@ async function toggleFullscreenSmooth() {
 /**
  * 字幕窗/弹窗统一用透明窗口：真实背景由渲染层从屏幕流里取样，
  * 并把窗口自身排除在屏幕流之外（setContentProtection）。
+ * 原生 Acrylic/Mica 在无边框置顶窗上失焦必灰，已放弃。
  */
 function glassWindowOptions() {
   return { transparent: true, backgroundColor: '#00000000' }
@@ -1196,6 +1204,7 @@ function createLyricWindow() {
     focusable: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: WINDOW_ARGS,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1245,6 +1254,7 @@ function createTaskbarLyricsWindow() {
     hasShadow: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: WINDOW_ARGS,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1354,6 +1364,7 @@ function showLyricsPanel(target) {
       focusable: true,
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
+        additionalArguments: WINDOW_ARGS,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
@@ -1417,6 +1428,34 @@ function setLyricsWindow(target, visible) {
   return lyricsWindowsState()
 }
 
+/** 右键菜单：输入框给剪切/复制/粘贴/全选，选中文本给复制；空白处不弹 */
+function attachContextMenu(win) {
+  win.webContents.on('context-menu', (_e, params) => {
+    const flags = params.editFlags || {}
+    safeLog('[context-menu]', JSON.stringify({
+      editable: !!params.isEditable, selection: !!params.selectionText, canPaste: !!flags.canPaste,
+    }))
+    const template = []
+    if (params.isEditable) {
+      template.push(
+        { label: '撤销', role: 'undo', enabled: flags.canUndo !== false },
+        { label: '重做', role: 'redo', enabled: flags.canRedo !== false },
+        { type: 'separator' },
+        { label: '剪切', role: 'cut', enabled: flags.canCut !== false },
+        { label: '复制', role: 'copy', enabled: flags.canCopy !== false },
+        { label: '粘贴', role: 'paste', enabled: flags.canPaste !== false },
+        { type: 'separator' },
+        { label: '全选', role: 'selectAll', enabled: flags.canSelectAll !== false },
+      )
+    } else if (String(params.selectionText || '').trim()) {
+      template.push({ label: '复制', role: 'copy', enabled: true })
+    } else {
+      return
+    }
+    Menu.buildFromTemplate(template).popup({ window: win })
+  })
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -1434,6 +1473,7 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: WINDOW_ARGS,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1441,6 +1481,8 @@ function createWindow() {
       spellcheck: false,
     },
   })
+
+  attachContextMenu(mainWindow)
 
   // 把窗口状态推给渲染进程，用于切换最大化/全屏图标
   const pushState = () => {
@@ -2423,7 +2465,12 @@ if (!gotLock) {
 
     try { lyricDisplayId = readConfig().lyricDisplayId ?? null } catch { /* 忽略 */ }
     // 代理：环境变量 → 直连 → 缓存 → 系统 → 本地端口探测
-    await setupProxy()
+    // 探测失败也绝不能挡住启动，否则服务器慢的时候窗口都出不来
+    try {
+      await setupProxy()
+    } catch (e) {
+      safeLog('[proxy] 初始化失败，继续启动', e && e.message ? e.message : String(e))
+    }
     safeLog(`[boot] Kikoenai ${app.getVersion()} server=${API_TARGET} proxy=${activeProxy || '(none)'} mode=${PROXY_MODE}`)
 
     protocol.handle('app', async (req) => {
@@ -2505,7 +2552,9 @@ if (!gotLock) {
     ipcMain.handle('config:setServer', (_e, raw) => {
       const url = normalizeServerUrl(raw)
       if (!url) return { ok: false, error: '只支持 http:// 或 https:// 地址' }
-      patchConfig({ serverUrl: url })
+      if (!patchConfig({ serverUrl: url })) {
+        return { ok: false, error: '配置写入失败，请检查配置目录权限' }
+      }
       return { ok: true, serverUrl: url }
     })
 
@@ -2515,16 +2564,31 @@ if (!gotLock) {
       if (mode === 'rules' && !normalizeProxyRules(rules)) {
         return { ok: false, error: '代理规则格式应为 http://host:port 或 socks5://host:port' }
       }
-      patchConfig({ proxyMode: mode, proxyRules: rules })
+      if (!patchConfig({ proxyMode: mode, proxyRules: rules })) {
+        return { ok: false, error: '配置写入失败，请检查配置目录权限' }
+      }
       return { ok: true }
     })
 
     ipcMain.handle('app:relaunch', () => {
       quitting = true
       flushDownloads()
+      // 必须先释放单实例锁：否则新进程启动时旧进程还没退干净，
+      // 新进程拿不到锁会直接 quit —— 表现就是"关掉了但没重启"。
+      app.releaseSingleInstanceLock()
       app.relaunch()
       app.exit(0)
       return true
+    })
+
+    // 原生剪贴板：比 navigator.clipboard 稳，不受窗口焦点/权限弹窗影响
+    ipcMain.handle('clipboard:write', (_e, text) => {
+      try {
+        clipboard.writeText(String(text ?? ''))
+        return true
+      } catch {
+        return false
+      }
     })
 
     ipcMain.handle('logs:openDir', () => {

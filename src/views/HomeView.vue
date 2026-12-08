@@ -41,10 +41,44 @@ const scrolled = ref(false)
 const hasMore = computed(() => works.value.length < totalCount.value)
 
 // ---------- 推荐 / 热门 ----------
-const popular = ref<Work[]>([])
-const recommend = ref<Work[]>([])
-const highRated = ref<Work[]>([])
-const rowsLoading = ref(true)
+/** 上一次成功拿到的三排：启动先渲染缓存，推荐服务挂了也不会满屏骨架 */
+const ROWS_CACHE_KEY = 'kikoeru.home.rows.v1'
+interface RowsCache { popular: Work[]; recommend: Work[]; highRated: Work[]; fallback?: boolean }
+
+function readRowsCache(): RowsCache | null {
+  try {
+    const raw = localStorage.getItem(ROWS_CACHE_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw) as Partial<RowsCache>
+    const take = (v: unknown) => (Array.isArray(v) ? (v as Work[]).slice(0, 12) : [])
+    return {
+      popular: take(d.popular), recommend: take(d.recommend), highRated: take(d.highRated),
+      fallback: d.fallback === true,
+    }
+  } catch {
+    return null
+  }
+}
+
+const cachedRows = readRowsCache()
+const popular = ref<Work[]>(cachedRows?.popular ?? [])
+const recommend = ref<Work[]>(cachedRows?.recommend ?? [])
+const highRated = ref<Work[]>(cachedRows?.highRated ?? [])
+/** 只有高分精选做骨架（服务端排序，通常 1 秒内返回）；推荐两排后台静默加载 */
+const highRatedLoading = ref(!highRated.value.length)
+/** 推荐服务不可用时，热门回退成销量排序 */
+const popularFallback = ref(cachedRows?.fallback ?? false)
+
+function saveRowsCache() {
+  try {
+    localStorage.setItem(ROWS_CACHE_KEY, JSON.stringify({
+      popular: popular.value.slice(0, 12),
+      recommend: recommend.value.slice(0, 12),
+      highRated: highRated.value.slice(0, 12),
+      fallback: popularFallback.value,
+    }))
+  } catch { /* 缓存失败不算错误 */ }
+}
 
 const showRecommend = computed(() => {
   if (!recommend.value.length) return false
@@ -55,17 +89,53 @@ const showRecommend = computed(() => {
   return pTop !== rTop
 })
 
-async function loadRows() {
-  rowsLoading.value = true
-  const [pop, rec, top] = await Promise.all([
-    postPopular(1, 12).catch(() => null),
-    postRecommendForUser(recommenderUuid(), 1, 12).catch(() => null),
-    getWorks(1, 'rate_average_2dp', 'desc', 12).catch(() => null),
-  ])
-  popular.value = pop?.works ?? []
-  recommend.value = rec?.works ?? []
-  highRated.value = top?.works ?? []
-  rowsLoading.value = false
+/** 推荐接口响应慢/挂掉时最多等 4 秒；失败就静默回退，不阻塞首页 */
+const ROW_TIMEOUT = 4000
+
+async function loadPopularRow() {
+  try {
+    const res = await postPopular(1, 12, ROW_TIMEOUT)
+    popular.value = res.works ?? []
+    popularFallback.value = false
+  } catch {
+    // 推荐服务 5xx：退回服务端能稳定给出的销量排序
+    const fb = await getWorks(1, 'dl_count', 'desc', 12).catch(() => null)
+    if (fb?.works?.length) {
+      popular.value = fb.works
+      popularFallback.value = true
+    }
+    // 回退也失败则保留缓存
+  } finally {
+    saveRowsCache()
+  }
+}
+
+async function loadRecommendRow() {
+  try {
+    const res = await postRecommendForUser(recommenderUuid(), 1, 12, ROW_TIMEOUT)
+    recommend.value = res.works ?? []
+  } catch {
+    // 失败保留缓存，没有缓存就整排不显示
+  } finally {
+    saveRowsCache()
+  }
+}
+
+async function loadHighRatedRow() {
+  highRatedLoading.value = !highRated.value.length
+  try {
+    const res = await getWorks(1, 'rate_average_2dp', 'desc', 12)
+    highRated.value = res.works ?? []
+  } catch {
+    // 保留缓存
+  } finally {
+    highRatedLoading.value = false
+    saveRowsCache()
+  }
+}
+
+function loadRows() {
+  void Promise.all([loadPopularRow(), loadRecommendRow(), loadHighRatedRow()])
 }
 
 async function load(reset = false) {
@@ -139,8 +209,9 @@ function onSearchEnter(e: KeyboardEvent) {
   if (kw) void router.push({ path: '/search', query: { kw } })
 }
 
-onMounted(async () => {
-  await Promise.all([loadRows(), load(true)])
+onMounted(() => {
+  loadRows()
+  void load(true)
 })
 onUnmounted(() => io?.disconnect())
 </script>
@@ -177,9 +248,13 @@ onUnmounted(() => io?.disconnect())
     <div ref="scroller" class="page-scroll" @scroll.passive="onScroll">
       <!-- 推荐 / 热门 -->
       <div class="rows-wrap">
-        <WorkRow v-if="showRecommend || rowsLoading" title="为你推荐" subtitle="基于你的浏览画像" :works="recommend" :loading="rowsLoading" />
-        <WorkRow v-if="popular.length || rowsLoading" title="热门" subtitle="近期销量与评分" :works="popular" :loading="rowsLoading" />
-        <WorkRow v-if="highRated.length || rowsLoading" title="高分精选" subtitle="用户评分最高" :works="highRated" :loading="rowsLoading" />
+        <WorkRow v-if="showRecommend" title="为你推荐" subtitle="基于你的浏览画像" :works="recommend" />
+        <WorkRow
+          v-if="popular.length" title="热门"
+          :subtitle="popularFallback ? '推荐服务暂不可用 · 按销量排序' : '近期销量与评分'"
+          :works="popular"
+        />
+        <WorkRow v-if="highRated.length || highRatedLoading" title="高分精选" subtitle="用户评分最高" :works="highRated" :loading="highRatedLoading" />
       </div>
 
       <div class="section-head">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 作品详情 — 完整元数据 + 音轨树 + 歌词 + 相似作品 */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '../components/UiIcon.vue'
 import TrackTree from '../components/TrackTree.vue'
@@ -16,7 +16,7 @@ import { player, playWorkTree, current, seek, activeLrcIndex, bindSubtitleManual
 import { useSession } from '../stores/session'
 import { ui } from '../stores/ui'
 import { toast } from '../stores/toast'
-import { downloadWork, downloadTrack } from '../stores/downloads'
+import { downloadWork, downloadTrack, downloadFolder, downloadFiltered, type DownloadFilter } from '../stores/downloads'
 import { ensureFavorites } from '../stores/favorites'
 import { useFavorite } from '../composables/useFavorite'
 import { fmtBytes, fmtCount, fmtDuration } from '../utils/format'
@@ -44,6 +44,8 @@ const scrolled = ref(false)
 
 const title = computed(() => work.value?.title || work.value?.name || `RJ${workId.value}`)
 const circleName = computed(() => work.value?.circle?.name || work.value?.name || '')
+/** 只有服务端真的给了 circle 时才做社团搜索；否则 circleName 只是系列名兜底 */
+const circleLinkName = computed(() => work.value?.circle?.name || '')
 const tags = computed(() => work.value?.tags ?? [])
 const vas = computed(() => work.value?.vas ?? [])
 const rating = computed(() => {
@@ -247,6 +249,13 @@ async function openCover() {
   ui.openViewer({ kind: 'image', url, title: title.value })
 }
 
+/** 点社团/声优直接走对应的命名空间搜索 */
+function searchBy(kind: 'tag' | 'va' | 'circle', name: string) {
+  const nm = name.trim()
+  if (!nm) return
+  void router.push({ path: '/search', query: { kw: `$${kind}:${nm}$` } })
+}
+
 /**
  * 收听进度：点另一个标签直接换；再点当前这个标签就是取消（服务端接受 progress:null）。
  * 标记之间互斥，同一作品只会有一个进度。
@@ -270,6 +279,93 @@ async function mark(p: ProgressValue) {
   }
 }
 
+// ---------- 分享链接 ----------
+const shareOpen = ref(false)
+const dlMenuOpen = ref(false)
+
+/** 上游站内页：按官方前端的 source_type/source_id 规则拼 */
+const upstreamUrl = computed(() => {
+  const w = work.value as (Work & { source_type?: unknown; source_id?: unknown }) | null
+  if (!w) return ''
+  const site = 'https://asmr.one'
+  const type = String(w.source_type ?? '').toUpperCase()
+  const sid = String(w.source_id ?? '')
+  const idPart = encodeURIComponent(String(w.id))
+  if (type === 'DLSITE') {
+    if (/^RJ/i.test(sid)) return `${site}/work/${encodeURIComponent(sid)}`
+    if (/^(VJ|BJ)/i.test(sid)) return `${site}/work/${idPart}/${encodeURIComponent(type)}/${encodeURIComponent(sid)}`
+    return `${site}/work/${idPart}`
+  }
+  if (sid) return `${site}/work/${idPart}/${encodeURIComponent(type)}/${encodeURIComponent(sid)}`
+  return `${site}/work/${idPart}`
+})
+
+/** DLsite 商品页：服务端下发的 source_url 就是它；没有再按 RJ/VJ/BJ 号补 */
+const dlsiteUrl = computed(() => {
+  const w = work.value as (Work & { source_url?: unknown; source_id?: unknown }) | null
+  const src = typeof w?.source_url === 'string' ? w.source_url : ''
+  if (/^https?:\/\//i.test(src)) return src
+  const sid = String(w?.source_id ?? '')
+  return /^(RJ|VJ|BJ)/i.test(sid)
+    ? `https://www.dlsite.com/maniax/work/=/product_id/${encodeURIComponent(sid)}.html`
+    : ''
+})
+
+async function copyText(text: string): Promise<boolean> {
+  // 桌面版优先走主进程原生剪贴板
+  const bridge = (window as unknown as { kikoeru?: { copyText?: (t: string) => Promise<boolean> } }).kikoeru
+  if (bridge?.copyText) {
+    try {
+      if (await bridge.copyText(text)) return true
+    } catch { /* 走下面的兜底 */ }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch { /* 走下面的兜底 */ }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
+async function copyShare(kind: 'site' | 'dl') {
+  const url = kind === 'site' ? upstreamUrl.value : dlsiteUrl.value
+  if (!url) {
+    toast(kind === 'dl' ? '这部作品没有 DLsite 链接' : '暂时拿不到站内链接', 'info')
+    return
+  }
+  const ok = await copyText(url)
+  if (ok) {
+    toast(kind === 'site' ? '已复制站内链接' : '已复制 DLsite 链接', 'success')
+    shareOpen.value = false
+  } else {
+    toast(`复制失败，请手动复制：${url}`, 'error')
+  }
+}
+
+function downloadByFilter(filter: DownloadFilter) {
+  dlMenuOpen.value = false
+  void downloadFiltered(workId.value, title.value, filter)
+}
+
+function closeShareMenu(e: MouseEvent) {
+  const t = e.target as HTMLElement | null
+  if (shareOpen.value && !t?.closest?.('.share-pop')) shareOpen.value = false
+  if (dlMenuOpen.value && !t?.closest?.('.dl-filter')) dlMenuOpen.value = false
+}
+
 // 歌词自动滚动
 const lrcPanel = ref<HTMLElement | null>(null)
 const activeIdx = computed(() => activeLrcIndex())
@@ -285,7 +381,11 @@ function onScroll() {
   scrolled.value = (scroller.value?.scrollTop ?? 0) > 6
 }
 
-onMounted(load)
+onMounted(() => {
+  document.addEventListener('click', closeShareMenu)
+  void load()
+})
+onUnmounted(() => document.removeEventListener('click', closeShareMenu))
 </script>
 
 <template>
@@ -324,7 +424,12 @@ onMounted(load)
             <div class="detail-title">{{ title }}</div>
             <div class="detail-circle">
               <UiIcon name="person" :size="14" />
-              <span>{{ circleName }}</span>
+              <button
+                v-if="circleLinkName" class="detail-link"
+                :title="`搜索社团：${circleLinkName}`"
+                @click="searchBy('circle', circleLinkName)"
+              >{{ circleName }}</button>
+              <span v-else>{{ circleName }}</span>
             </div>
 
             <div class="detail-badges">
@@ -338,7 +443,13 @@ onMounted(load)
 
             <div v-if="vas.length" class="detail-line">
               <span class="line-label">声优</span>
-              <span class="line-value">{{ vas.map((v) => v.name).join('、') }}</span>
+              <span class="line-value va-list">
+                <button
+                  v-for="v in vas" :key="v.id"
+                  class="detail-link" :title="`搜索声优：${v.name}`"
+                  @click="searchBy('va', v.name)"
+                >{{ v.name }}</button>
+              </span>
             </div>
             <div v-if="editions.length" class="detail-line">
               <span class="line-label">版本</span>
@@ -356,25 +467,65 @@ onMounted(load)
             </div>
 
             <div class="detail-actions">
-              <button class="filled-btn" :disabled="!audioCount" @click="playAll">
-                <UiIcon name="play_arrow" :size="18" /> 播放全部
-              </button>
-              <button class="chip" :disabled="!downloadableCount" @click="downloadWork(workId, title)">
-                <UiIcon name="download" :size="15" /> 下载全部
-              </button>
-              <button
-                class="chip" :class="{ plain: !favorite }"
-                :disabled="favoriteBusy"
-                :title="favorite ? '再点一次取消收藏' : '加入收藏夹'"
-                @click="toggleFav"
-              >
-                {{ favorite ? '已收藏' : '收藏' }}
-              </button>
-              <button class="chip" @click="playlistOpen = true">加入播放列表</button>
-              <button class="chip" @click="voteOpen = true">标签纠错</button>
-              <button class="chip" :class="{ plain: marked !== 'listening' }" :disabled="markBusy" @click="mark('listening')">在听</button>
-              <button class="chip" :class="{ plain: marked !== 'listened' }" :disabled="markBusy" @click="mark('listened')">听过</button>
-              <button class="chip" :class="{ plain: marked !== 'postponed' }" :disabled="markBusy" @click="mark('postponed')">搁置</button>
+              <div class="action-row">
+                <button class="filled-btn" :disabled="!audioCount" @click="playAll">
+                  <UiIcon name="play_arrow" :size="18" /> 播放全部
+                </button>
+                <button class="chip" :disabled="!downloadableCount" @click="downloadWork(workId, title)">
+                  <UiIcon name="download" :size="15" /> 下载全部
+                </button>
+                <div class="pb-pop dl-filter">
+                  <button
+                    class="icon-btn" :class="{ active: dlMenuOpen }"
+                    title="按类型下载" @click.stop="dlMenuOpen = !dlMenuOpen"
+                  >
+                    <UiIcon name="filter" :size="18" />
+                  </button>
+                  <Transition name="menu">
+                    <div v-if="dlMenuOpen" class="menu" style="top: 42px; left: 0" @click.stop>
+                      <button class="menu-item" @click="downloadWork(workId, title); dlMenuOpen = false">全部文件</button>
+                      <button class="menu-item" @click="downloadByFilter('audio')">仅音频</button>
+                      <button class="menu-item" @click="downloadByFilter('mp3')">仅 MP3</button>
+                      <button class="menu-item" @click="downloadByFilter('text')">台本 / 字幕</button>
+                      <button class="menu-item" @click="downloadByFilter('image')">仅图片</button>
+                    </div>
+                  </Transition>
+                </div>
+                <span class="action-gap" />
+                <button
+                  class="chip" :class="{ plain: !favorite }"
+                  :disabled="favoriteBusy"
+                  :title="favorite ? '再点一次取消收藏' : '加入收藏夹'"
+                  @click="toggleFav"
+                >
+                  {{ favorite ? '已收藏' : '收藏' }}
+                </button>
+                <button class="chip" @click="playlistOpen = true">加入播放列表</button>
+                <div class="pb-pop share-pop">
+                  <button
+                    class="icon-btn" :class="{ active: shareOpen }"
+                    title="分享链接" aria-label="分享链接"
+                    @click.stop="shareOpen = !shareOpen"
+                  >
+                    <UiIcon name="share" :size="18" />
+                  </button>
+                  <Transition name="menu">
+                    <div v-if="shareOpen" class="menu" style="bottom: 46px; right: 0" @click.stop>
+                      <button class="menu-item" @click="copyShare('site')">复制站内链接</button>
+                      <button class="menu-item" :disabled="!dlsiteUrl" @click="copyShare('dl')">复制 DLsite 链接</button>
+                    </div>
+                  </Transition>
+                </div>
+              </div>
+
+              <div class="action-row secondary">
+                <span class="action-label">收听进度</span>
+                <button class="chip" :class="{ plain: marked !== 'listening' }" :disabled="markBusy" @click="mark('listening')">在听</button>
+                <button class="chip" :class="{ plain: marked !== 'listened' }" :disabled="markBusy" @click="mark('listened')">听过</button>
+                <button class="chip" :class="{ plain: marked !== 'postponed' }" :disabled="markBusy" @click="mark('postponed')">搁置</button>
+                <span class="action-gap" />
+                <button class="chip plain" @click="voteOpen = true">标签纠错</button>
+              </div>
             </div>
           </div>
         </div>
@@ -390,6 +541,7 @@ onMounted(load)
               :current-stream="isCurrentWork ? current()?.rawStreamUrl : ''"
               @play="onPlay"
               @download="(n) => downloadTrack(n, workId, title)"
+              @download-folder="(n) => downloadFolder(n, workId, title)"
               @open="openLeaf"
             />
           </div>
@@ -443,4 +595,14 @@ onMounted(load)
   border-radius: 8px; padding: 8px 10px;
 }
 .similar-row { margin-top: 26px; }
+.detail-link {
+  border: none; background: none; padding: 0; font: inherit;
+  color: var(--md-primary); cursor: pointer; text-align: left;
+}
+.detail-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.va-list { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+.action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.action-gap { flex: 1 1 18px; }
+.action-label { font-size: 11.5px; color: var(--md-on-surface-variant); margin-left: 2px; }
+.share-pop .menu-item:disabled { opacity: 0.45; cursor: default; }
 </style>

@@ -58,6 +58,11 @@ export class ApiError extends Error {
 interface FetchOpts {
   /** 401 时是否触发重新登录（公开接口不该触发） */
   authRequired?: boolean
+  /**
+   * 仅推荐接口这类"界面必须尽快出结果"的请求传超时；
+   * 其余请求不设上限——服务端本身会慢到十几秒，硬切会把正常请求误杀。
+   */
+  timeoutMs?: number
 }
 
 async function request<T>(
@@ -65,12 +70,37 @@ async function request<T>(
   init: RequestInit = {},
   opts: FetchOpts = {},
 ): Promise<T> {
-  const res = await fetch(`/kapi${path}`, { ...init, headers: { ...headers(init.body != null), ...(init.headers ?? {}) } })
+  const ctrl = opts.timeoutMs ? new AbortController() : null
+  const timer = ctrl ? setTimeout(() => ctrl?.abort(), opts.timeoutMs) : 0
+  const reqInit: RequestInit = ctrl ? { ...init, signal: ctrl.signal } : init
+  let res: Response
+  try {
+    res = await fetch(`/kapi${path}`, {
+      ...reqInit,
+      headers: { ...headers(init.body != null), ...(init.headers ?? {}) },
+    })
+  } catch (e) {
+    if (ctrl?.signal.aborted) throw new ApiError(0, '请求超时，请检查网络或代理')
+    throw e
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
   if (res.status === 401 && opts.authRequired) {
     useSession.requireRelogin()
     throw new ApiError(401, '登录已过期，请重新登录')
   }
-  if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`)
+  if (!res.ok) {
+    // 服务端的 400 会带 { error: "name: Invalid value, ..." }，直接给用户看比"HTTP 400"有用
+    let detail = ''
+    try {
+      const data = (await res.json()) as { error?: unknown }
+      if (typeof data?.error === 'string') detail = data.error.slice(0, 180)
+    } catch { /* HTML / 空响应 */ }
+    const hint = detail || (res.status === 502 || res.status === 503 || res.status === 504
+      ? `服务暂时不可用（HTTP ${res.status}）`
+      : `HTTP ${res.status}`)
+    throw new ApiError(res.status, hint)
+  }
   return (await res.json()) as T
 }
 
@@ -161,18 +191,20 @@ export function searchWorks(
   )
 }
 
-/** 首页热门（服务端推荐接口） */
-export function postPopular(page = 1, pageSize = 12): Promise<WorksResponse> {
+/** 首页热门（服务端推荐接口；服务挂掉时调用方应自行回退） */
+export function postPopular(page = 1, pageSize = 12, timeoutMs?: number): Promise<WorksResponse> {
   return post<WorksResponse>('/recommender/popular', {
     keyword: '', page, pageSize, subtitle: 0, localSubtitledWorks: [], withPlaylistStatus: [],
-  })
+  }, { timeoutMs })
 }
 
 /** 个性化推荐（匿名也可用，靠本地持久化的 recommenderUuid 区分） */
-export function postRecommendForUser(recommenderUuid: string, page = 1, pageSize = 12): Promise<WorksResponse> {
+export function postRecommendForUser(
+  recommenderUuid: string, page = 1, pageSize = 12, timeoutMs?: number,
+): Promise<WorksResponse> {
   return post<WorksResponse>('/recommender/recommend-for-user', {
     keyword: '', recommenderUuid, page, pageSize, subtitle: 0, localSubtitledWorks: [], withPlaylistStatus: [],
-  })
+  }, { timeoutMs })
 }
 
 /** 相似作品（详情页） */
@@ -310,9 +342,16 @@ export function getPlaylistMetadata(id: number | string): Promise<PlaylistMeta> 
   return request<PlaylistMeta>(`/playlist/get-playlist-metadata${qs({ id })}`, {}, { authRequired: true })
 }
 
-export function createPlaylist(name: string, privacy = 'private', works: number[] = []): Promise<PlaylistMeta> {
+/** 可见性：服务端只认数字，0 私享 / 1 不公开（知道链接可看）/ 2 公开 */
+export type PlaylistPrivacy = 0 | 1 | 2
+
+export function createPlaylist(
+  name: string,
+  privacy: PlaylistPrivacy = 0,
+  works: number[] = [],
+): Promise<PlaylistMeta> {
   return post<PlaylistMeta>('/playlist/create-playlist', {
-    name, privacy, locale: 'zh-cn', description: '', works,
+    name: name.trim(), privacy, locale: 'zh-cn', description: '', works,
   }, { authRequired: true })
 }
 
@@ -338,15 +377,42 @@ export function getPlaylistWorks(
   )
 }
 
-/** 我的全部播放列表（不同服务端返回可能是数组或 { playlists }） */
+/**
+ * 我的全部播放列表（不同服务端返回可能是数组或 { playlists, pagination }）。
+ * 服务端默认一页只给 12 个，必须翻页，否则新建的列表会被挤出第一页。
+ */
 export async function getPlaylists(): Promise<PlaylistMeta[]> {
-  const data = await request<PlaylistMeta[] | { playlists?: PlaylistMeta[] }>(
-    '/playlist/get-playlists', {}, { authRequired: true },
-  )
-  if (Array.isArray(data)) return data
-  return Array.isArray(data?.playlists) ? data.playlists : []
+  const out: PlaylistMeta[] = []
+  const seen = new Set<string>()
+  for (let page = 1; page <= 50; page++) {
+    const data = await request<
+      PlaylistMeta[] | { playlists?: PlaylistMeta[]; pagination?: { totalCount?: number } }
+    >(`/playlist/get-playlists${qs({ page, pageSize: 100 })}`, {}, { authRequired: true })
+
+    const list = Array.isArray(data)
+      ? data
+      : (Array.isArray(data?.playlists) ? data.playlists : [])
+    let added = 0
+    for (const p of list) {
+      const key = String(p.id)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(p)
+      added++
+    }
+    if (!list.length || !added) break
+    if (Array.isArray(data)) {
+      if (list.length < 100) break
+    } else {
+      const total = Number(data?.pagination?.totalCount ?? 0)
+      if (total > 0 && out.length >= total) break
+      if (total <= 0 && list.length < 100) break
+    }
+  }
+  return out
 }
 
 export function deletePlaylist(playlistId: number | string): Promise<unknown> {
-  return post('/playlist/delete-playlist', { playlistId }, { authRequired: true })
+  // 服务端字段名同样是 id；传 playlistId 会报 "id: Invalid value"
+  return post('/playlist/delete-playlist', { id: playlistId }, { authRequired: true })
 }

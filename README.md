@@ -24,7 +24,7 @@ It is **not** a server, not a scraper, not a downloader for arbitrary sites, and
 - Namespace autocomplete, recent searches, sort menu, infinite scrolling.
 - Category browsing by tag / circle / voice actor.
 - Recommendation page driven by a locally generated anonymous profile.
-- Work detail with tag voting, favourite toggle, and "add to playlist".
+- Work detail with tag voting, favourite toggle, add-to-playlist, clickable circle / voice-actor search, and share links (source site + DLsite).
 
 ### Playback
 - Single `<video>` element for both audio and video works; no extension filtering inside a folder.
@@ -40,10 +40,12 @@ It is **not** a server, not a scraper, not a downloader for arbitrary sites, and
 - Auto-binding is **scoped to the folder the track lives in**, so bonus/ringtone folders never inherit the main story's subtitles; the only global fallback is a unique exact-name match.
 - Manual binding per track, remembered across sessions.
 - Global offset (±0.5 s) and per-line adjustment data.
-- Floating desktop lyrics window, optionally placed on another monitor.
+- Floating desktop lyrics window with Classic and Liquid Glass styles, optionally placed on another monitor.
 
 ### Downloads and offline
 - Download every downloadable file in a work: audio, video, subtitles, images, PDF.
+- Folder-scoped downloads: each folder row can queue its whole subtree, for bonus tracks, scripts or no-SFX versions without downloading the rest.
+- Type filters: all files / audio only / MP3 only / scripts and subtitles / images only.
 - Concurrency 1–5, enforced in the main process queue.
 - Pause / resume, HTTP Range continuation, ETag mismatch detection (falls back to a full re-download).
 - Task list persisted to disk; unfinished tasks resume after a restart.
@@ -54,6 +56,7 @@ It is **not** a server, not a scraper, not a downloader for arbitrary sites, and
 - Frameless window with custom controls, smooth fullscreen animation.
 - System tray with show/hide and playback actions.
 - Global media keys and Windows taskbar thumbnail buttons.
+- Native right-click menu in text fields (undo / cut / copy / paste / select all) and copy for selected text.
 - Single instance, close-to-tray or quit-on-close (configurable).
 - Installer (shortcuts + Add/Remove Programs entry) or fully portable folder.
 - Daily log files under the app data directory.
@@ -102,7 +105,7 @@ npm run app:dev      # Electron with the dev server
 
 All settings live in the app: **Settings → Server & network / Downloads / Close behavior / Logs**.
 
-- **Server URL** — any http(s) base URL. Defaults to a public Kikoeru-compatible site so the app works out of the box; change it to your own server at any time. A relaunch is required after changing it.
+- **Server URL** — built-in presets for the public server's primary and mirror hosts, or any http(s) base URL. Defaults to a public Kikoeru-compatible site so the app works out of the box; change it to your own server at any time. "Save & restart" applies the change in one step.
 - **Upstream proxy** — `auto` (cached → common local ports → system → direct), `system`, `direct`, or a custom rule such as `http://127.0.0.1:7897` / `socks5://127.0.0.1:1080`.
 - **Environment overrides** — `KIKOERU_TARGET` and `KIKOERU_PROXY` take precedence over saved settings.
 
@@ -135,13 +138,14 @@ All settings live in the app: **Settings → Server & network / Downloads / Clos
 - `/kapi/*` is forwarded by the main process to the configured server. Redirects are followed only after re-validating the target; responses that end up on loopback/private addresses are discarded.
 - `/kmedia?u=` fetches text resources (subtitles) through the same guarded path.
 - `/local?p=` serves already-downloaded files read-only, restricted to the download roots and supporting HTTP Range so seeking works.
+- Desktop lyrics sample the display behind the window through `desktopCapturer` at about 11 fps into a half-resolution canvas, apply CSS blur, and detect chroma-corrupted frames (green / blue / magenta) with a dark fallback.
 - Credentials never leave the machine; there is no analytics, no crash reporting and no auto-update channel.
 
 ## Troubleshooting
 
 **A work plays video but there is no sound.** The audio track is probably AC-3, E-AC-3 or DTS. Chromium cannot decode those codecs; the app detects it and tells you which codec it found. Download the file and open it in a player that supports it.
 
-**Nothing loads after changing the server.** Restart the app (Settings → Server & network → Save → Restart now). The main process reads the server URL at startup.
+**Nothing loads after changing the server.** Use Settings → Server & network → Save & restart. The main process reads the server URL at startup.
 
 **Downloads fail behind a proxy.** Set the proxy mode explicitly instead of `auto`, then restart.
 
@@ -153,7 +157,8 @@ All settings live in the app: **Settings → Server & network / Downloads / Clos
 - No code signing and no auto-update; updates are manual folder replacement.
 - Subtitle per-line offset exists in the data layer but has no UI yet.
 - Sleep timer UI exposes 30 minutes only.
-- Playlists are read/create/delete; renaming is not implemented.
+- Playlists support create (private / unlisted / public), list, add/remove and delete; renaming is not implemented.
+- Desktop lyrics use renderer-side screen sampling for the glass backdrop. Windows Acrylic/Mica were evaluated and removed: in this frameless always-on-top form they turn solid grey when the window loses focus.
 
 ## License
 

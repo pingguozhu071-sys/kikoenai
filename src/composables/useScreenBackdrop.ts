@@ -4,7 +4,7 @@
  */
 import { onMounted, onUnmounted, type Ref } from 'vue'
 
-export type GlassMode = 'classic' | 'frosted' | 'liquid'
+export type GlassMode = 'classic' | 'liquid'
 
 interface ScreenSource {
   id: string
@@ -16,6 +16,12 @@ interface GlassBridge {
   glassSource?: () => Promise<ScreenSource | null>
 }
 
+const bridge = (window as unknown as { kikoeru?: GlassBridge }).kikoeru
+
+/**
+ * 从桌面屏幕流取样，模糊后作为玻璃背景。
+ * Windows 原生 Acrylic/Mica 在无边框置顶窗上失焦必灰，已放弃，统一走采样。
+ */
 export function useScreenBackdrop(canvas: Ref<HTMLCanvasElement | null>, mode: () => GlassMode) {
   let stream: MediaStream | null = null
   let video: HTMLVideoElement | null = null
@@ -28,18 +34,21 @@ export function useScreenBackdrop(canvas: Ref<HTMLCanvasElement | null>, mode: (
   let lastCheck = 0
   let lastVisibility = ''
 
-  /** 采样点是不是典型的"色度错帧"：大片纯绿或红绿/洋红杂交 */
+  /** 采样点是不是典型的"色度错帧"：大片纯绿、纯蓝或洋红/红绿杂交 */
   function looksCorrupt(ctx: CanvasRenderingContext2D, cw: number, ch: number): boolean {
     const pts: [number, number][] = [
-      [0.2, 0.5], [0.5, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8],
+      [0.12, 0.2], [0.5, 0.2], [0.88, 0.2],
+      [0.12, 0.5], [0.5, 0.5], [0.88, 0.5],
+      [0.12, 0.8], [0.5, 0.8], [0.88, 0.8],
     ]
     let bad = 0
     for (const [fx, fy] of pts) {
       const d = ctx.getImageData(Math.floor(cw * fx), Math.floor(ch * fy), 1, 1).data
       const [r, g, b] = [d[0], d[1], d[2]]
-      const green = g > 150 && g > r * 1.7 && g > b * 1.7
-      const magenta = r > 150 && b > 150 && g < 90
-      if (green || magenta) bad++
+      const green = g > 140 && g > r * 1.55 && g > b * 1.55
+      const blue = b > 140 && b > r * 1.55 && b > g * 1.55
+      const magenta = r > 140 && b > 140 && g < 100
+      if (green || blue || magenta) bad++
     }
     return bad >= 4
   }
@@ -114,10 +123,10 @@ export function useScreenBackdrop(canvas: Ref<HTMLCanvasElement | null>, mode: (
     }
 
     // 每半秒抽查一次；坏帧就藏掉整层，退回 CSS 底色
-    if (now - lastCheck > 500) {
+    if (now - lastCheck > 250) {
       lastCheck = now
       if (looksCorrupt(ctx, cw, ch)) {
-        deadUntil = now + 5000
+        deadUntil = now + 4000
         ctx.clearRect(0, 0, cw, ch)
         setCanvasVisible(false)
       } else {
@@ -127,7 +136,6 @@ export function useScreenBackdrop(canvas: Ref<HTMLCanvasElement | null>, mode: (
   }
 
   async function start() {
-    const bridge = (window as unknown as { kikoeru?: GlassBridge }).kikoeru
     if (!bridge?.glassSource) return
     const src = await bridge.glassSource()
     if (!src) return

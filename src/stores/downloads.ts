@@ -230,6 +230,38 @@ export async function downloadSingleItem(item: {
   if (t) toast(`开始下载：${item.title.slice(0, 24)}`, 'success')
 }
 
+export type DownloadFilter = 'audio' | 'mp3' | 'text' | 'image'
+
+const AUDIO_EXT = new Set(['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'aiff', 'aif'])
+const TEXT_EXT = new Set(['txt', 'lrc', 'srt', 'ass', 'ssa', 'vtt', 'pdf'])
+const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'])
+
+function extOfTitle(title: string): string {
+  const m = String(title || '').match(/\.([a-z0-9]+)$/i)
+  return m ? m[1].toLowerCase() : ''
+}
+
+function matchesFilter(leaf: TrackNode, filter: DownloadFilter): boolean {
+  const ext = extOfTitle(leaf.title)
+  if (!ext) return false
+  if (filter === 'mp3') return ext === 'mp3'
+  if (filter === 'audio') return AUDIO_EXT.has(ext)
+  if (filter === 'text') return TEXT_EXT.has(ext)
+  return IMAGE_EXT.has(ext)
+}
+
+/** 把一批叶子一次性入队，返回成功数量 */
+async function startLeaves(leaves: TrackNode[], workId: number, workTitle: string): Promise<number> {
+  let started = 0
+  for (const leaf of leaves) {
+    const url = resolveMediaUrl(leaf.mediaDownloadUrl)
+    if (!url) continue
+    const t = await startOne({ url, workId, workTitle, fileName: leaf.title })
+    if (t) started++
+  }
+  return started
+}
+
 /** 下载整部作品（文件夹里所有可下文件：音频/视频/字幕/图片/PDF） */
 export async function downloadWork(workId: number, workTitle: string) {
   if (!isDesktop) {
@@ -243,14 +275,46 @@ export async function downloadWork(workId: number, workTitle: string) {
       toast('这部作品没有可下载的文件', 'info')
       return
     }
-    // 并发由主进程的队列控制，这里只负责一次性入队
-    let started = 0
-    for (const leaf of leaves) {
-      const url = resolveMediaUrl(leaf.mediaDownloadUrl)
-      if (!url) continue
-      const t = await startOne({ url, workId, workTitle, fileName: leaf.title })
-      if (t) started++
+    const started = await startLeaves(leaves, workId, workTitle)
+    if (started) toast(`已加入下载队列：${started} 个文件`, 'success')
+  } catch (e) {
+    toast(`下载失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+  }
+}
+
+/** 按类型下载：仅音频 / 仅 MP3 / 台本字幕 / 图片 */
+export async function downloadFiltered(workId: number, workTitle: string, filter: DownloadFilter) {
+  if (!isDesktop) {
+    toast('下载功能需要桌面版（Kikoenai 客户端）', 'info')
+    return
+  }
+  try {
+    const tracks = await getTracks(workId)
+    const leaves = downloadableLeaves(tracks).filter((n) => matchesFilter(n, filter))
+    if (!leaves.length) {
+      toast('没有匹配的文件', 'info')
+      return
     }
+    const started = await startLeaves(leaves, workId, workTitle)
+    if (started) toast(`已加入下载队列：${started} 个文件`, 'success')
+  } catch (e) {
+    toast(`下载失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+  }
+}
+
+/** 下载指定文件夹里的全部可下文件（含子文件夹），用于特典/台本/无音效版等定向下载 */
+export async function downloadFolder(node: TrackNode, workId: number, workTitle: string) {
+  if (!isDesktop) {
+    toast('下载功能需要桌面版（Kikoenai 客户端）', 'info')
+    return
+  }
+  const leaves = downloadableLeaves([node])
+  if (!leaves.length) {
+    toast('这个文件夹里没有可下载的文件', 'info')
+    return
+  }
+  try {
+    const started = await startLeaves(leaves, workId, workTitle)
     if (started) toast(`已加入下载队列：${started} 个文件`, 'success')
   } catch (e) {
     toast(`下载失败：${e instanceof Error ? e.message : String(e)}`, 'error')

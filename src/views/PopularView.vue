@@ -4,7 +4,7 @@
  * 服务端没有独立榜单接口：热门来自推荐服务，其余用服务端排序；
  * 作品自带的日/周/月榜名次已在卡片徽章里显示。
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import UiIcon from '../components/UiIcon.vue'
 import WorkCard from '../components/WorkCard.vue'
 import SkeletonGrid from '../components/SkeletonGrid.vue'
@@ -23,11 +23,31 @@ const BOARDS: { key: BoardKey; label: string; desc: string }[] = [
 ]
 
 const board = ref<BoardKey>('popular')
+/** 推荐服务不可用时，热门榜回退为销量排序 */
+const popularFallback = ref(false)
+/** 第一页胜出的数据源：后续翻页沿用，避免混榜 */
+const popularSource = ref<'recommender' | 'sales'>('sales')
+
+async function loadPopular(page: number, pageSize: number): Promise<WorksResponse> {
+  if (page === 1) {
+    // 推荐服务当前经常 5xx：让销量排序和推荐接口同时跑，谁先回来用谁
+    const winner = await Promise.any([
+      postPopular(1, pageSize, 4000).then((res) => ({ src: 'recommender' as const, res })),
+      getWorks(1, 'dl_count', 'desc', pageSize).then((res) => ({ src: 'sales' as const, res })),
+    ])
+    popularSource.value = winner.src
+    popularFallback.value = winner.src === 'sales'
+    return winner.res
+  }
+  return popularSource.value === 'recommender'
+    ? postPopular(page, pageSize, 4000)
+    : getWorks(page, 'dl_count', 'desc', pageSize)
+}
 
 function loaderFor(key: BoardKey) {
   return async (page: number, pageSize: number): Promise<WorksResponse> => {
     switch (key) {
-      case 'popular': return postPopular(page, pageSize)
+      case 'popular': return loadPopular(page, pageSize)
       case 'dl': return getWorks(page, 'dl_count', 'desc', pageSize)
       case 'rate': return getWorks(page, 'rate_average_2dp', 'desc', pageSize)
       case 'review': return getWorks(page, 'review_count', 'desc', pageSize)
@@ -42,6 +62,11 @@ const { works, total, loading, firstLoad, error, hasMore, scroller, sentinel, on
 watch(board, (k) => { void reload(loaderFor(k)) })
 
 const current = () => BOARDS.find((b) => b.key === board.value)!
+const desc = computed(() => (
+  board.value === 'popular' && popularFallback.value
+    ? '推荐服务暂不可用 · 已按销量排序'
+    : current().desc
+))
 </script>
 
 <template>
@@ -53,7 +78,14 @@ const current = () => BOARDS.find((b) => b.key === board.value)!
         <span v-if="total" class="count">{{ total.toLocaleString() }}</span>
       </div>
       <div class="header-right">
-        <span class="count">{{ current().desc }}</span>
+        <button
+          v-if="board === 'popular' && popularFallback && !loading"
+          class="icon-btn" title="重试推荐服务"
+          @click="reload(loaderFor('popular'))"
+        >
+          <UiIcon name="refresh" :size="16" />
+        </button>
+        <span class="count">{{ desc }}</span>
       </div>
     </header>
 

@@ -97,9 +97,11 @@ export interface LoginResult {
 export interface PlaylistMeta {
   id: number | string
   name?: string
-  privacy?: string
+  /** 0 私享 / 1 不公开 / 2 公开（旧响应可能是字符串） */
+  privacy?: string | number
   description?: string
   works?: Work[]
   workCount?: number
+  works_count?: number
   [k: string]: unknown
 }

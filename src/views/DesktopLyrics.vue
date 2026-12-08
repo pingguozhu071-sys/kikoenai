@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 桌面歌词窗
- * 背景是从屏幕流里实时截取的"本窗口背后那块画面"，模糊后铺在字下面。
+ * Windows 11 22H2+ 用 DWM Acrylic 原生材质；老系统退回屏幕流采样 + CSS 模糊。
  * 播放控制（前后 10 秒 / 上一首 / 播放 / 下一首）常驻，汉堡键在按键上方升起小橱窗。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -34,7 +34,7 @@ interface DesktopBridge {
 
 const bridge = (window as unknown as { kikoeru?: DesktopBridge }).kikoeru
 
-const STYLE_ORDER: LyricStyle[] = ['classic', 'frosted', 'liquid']
+const STYLE_ORDER: LyricStyle[] = ['classic', 'liquid']
 const style = ref<LyricStyle>(readLyricStyle('desktop'))
 const styleName = computed(() => LYRIC_STYLE_NAMES[style.value])
 
@@ -42,7 +42,7 @@ const glass = ref<HTMLCanvasElement | null>(null)
 useScreenBackdrop(glass, () => style.value)
 
 function cycleStyle() {
-  style.value = STYLE_ORDER[(STYLE_ORDER.indexOf(style.value) + 1) % 3]
+  style.value = STYLE_ORDER[(STYLE_ORDER.indexOf(style.value) + 1) % STYLE_ORDER.length]
   writeLyricStyle('desktop', style.value)
 }
 function onStorage(e: StorageEvent) {
@@ -185,17 +185,6 @@ function nextDisplay() { void bridge?.lyricsNextDisplay?.() }
 .dlw.style-classic .glass { opacity: 0.55; filter: blur(11px) brightness(0.75) saturate(1.1); }
 .dlw.style-classic:hover { background: linear-gradient(165deg, rgba(30, 27, 36, 0.84), rgba(11, 10, 15, 0.90)); }
 
-.dlw.style-frosted {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
-  border-color: rgba(255, 255, 255, 0.30);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
-    0 18px 46px rgba(0, 0, 0, 0.38);
-}
-.dlw.style-frosted .glass { opacity: 0.95; }
-.dlw.style-frosted .dlw-next { color: rgba(255, 255, 255, 0.80); }
-
 .dlw.style-liquid {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.26);
@@ -217,8 +206,7 @@ function nextDisplay() { void bridge?.lyricsNextDisplay?.() }
   text-shadow: 0 0 22px rgba(190, 160, 255, 0.45), 0 2px 12px rgba(0, 0, 0, 0.55);
 }
 
-/* 取样坏帧时（纯绿/洋红花屏）退回不透明深色玻璃，保证可读 */
-:global(body.glass-dead) .dlw.style-frosted,
+/* 采样坏帧时（仅非原生 Acrylic 的兜底路径）退回不透明深色玻璃 */
 :global(body.glass-dead) .dlw.style-liquid {
   background: linear-gradient(160deg, rgba(30, 27, 36, 0.88), rgba(12, 11, 16, 0.93));
 }

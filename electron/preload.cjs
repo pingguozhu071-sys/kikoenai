@@ -4,12 +4,16 @@
  */
 const { contextBridge, ipcRenderer } = require('electron')
 
-const apiBase = process.env.KIKOERU_TARGET || 'https://api.asmr.one'
+const targetArg = process.argv.find((a) => a.startsWith('--kikoeru-target='))
+const apiBase = (targetArg ? targetArg.slice('--kikoeru-target='.length) : '')
+  || process.env.KIKOERU_TARGET
+  || 'https://api.asmr.one'
 
 contextBridge.exposeInMainWorld('kikoeru', {
   isDesktop: true,
   apiBase,
   getConfig: () => ipcRenderer.invoke('kikoeru:config'),
+  copyText: (text) => ipcRenderer.invoke('clipboard:write', String(text ?? '')),
 
   // ---- 关闭窗口行为：收进托盘 / 直接退出 ----
   getCloseToTray: () => ipcRenderer.invoke('app:closeToTray'),

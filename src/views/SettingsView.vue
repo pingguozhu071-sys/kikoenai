@@ -41,8 +41,8 @@ const bridge = (window as unknown as { kikoeru?: DesktopBridge }).kikoeru
 /** 关闭窗口的行为：true=收进托盘，false=直接退出 */
 const closeToTray = ref(true)
 
-/** 字幕窗：两种形式互斥，样式可选经典/磨砂/液态 */
-const LYRIC_STYLES: LyricStyle[] = ['classic', 'frosted', 'liquid']
+/** 字幕窗：两种形式互斥，样式可选经典/液态玻璃 */
+const LYRIC_STYLES: LyricStyle[] = ['classic', 'liquid']
 const lyricWindows = ref<LyricsVisibility>({ desktop: false, taskbar: false })
 const lyricStyles = ref<Record<LyricWindowKind, LyricStyle>>({
   desktop: readLyricStyle('desktop'),
@@ -82,6 +82,20 @@ const serverInput = ref('')
 const proxyMode = ref('auto')
 const proxyRules = ref('')
 
+/** 公共服务器预选项（官方前端配置里的镜像） */
+const SERVER_PRESETS = [
+  { label: '主站', url: 'https://api.asmr.one' },
+  { label: '镜像 100', url: 'https://api.asmr-100.com' },
+  { label: '镜像 200', url: 'https://api.asmr-200.com' },
+  { label: '镜像 300', url: 'https://api.asmr-300.com' },
+]
+function pickServer(url: string) {
+  serverInput.value = url
+}
+function isCurrentServer(url: string): boolean {
+  return serverInput.value.trim().replace(/\/+$/, '') === url
+}
+
 onMounted(async () => {
   window.addEventListener('storage', onLyricStorage)
   try {
@@ -107,27 +121,36 @@ onMounted(async () => {
 
 onUnmounted(() => window.removeEventListener('storage', onLyricStorage))
 
-async function saveNetwork() {
+async function saveNetwork(silent = false): Promise<boolean> {
   const url = serverInput.value.trim()
   if (!/^https?:\/\//i.test(url)) {
     toast('服务器地址需要以 http:// 或 https:// 开头', 'error')
-    return
+    return false
   }
   try {
     const a = await bridge?.setServer?.(url)
     if (a && a.ok === false) {
       toast(a.error || '服务器地址保存失败', 'error')
-      return
+      return false
     }
     const b = await bridge?.setProxy?.({ mode: proxyMode.value, rules: proxyRules.value })
     if (b && b.ok === false) {
       toast(b.error || '代理设置保存失败', 'error')
-      return
+      return false
     }
-    toast('已保存，重启后生效', 'success')
+    if (!silent) toast('已保存，重启后生效', 'success')
+    return true
   } catch {
     toast('保存失败', 'error')
+    return false
   }
+}
+
+async function saveAndRestart() {
+  if (!await saveNetwork(true)) return
+  toast('已保存，正在重启…', 'success')
+  // 给提示一点渲染时间，再让主进程退出重启
+  window.setTimeout(() => { void restartApp() }, 250)
 }
 
 async function restartApp() {
@@ -238,6 +261,15 @@ async function chooseDir() {
           <input class="text-field" v-model="serverInput" placeholder="https://api.asmr.one" spellcheck="false" />
         </div>
 
+        <div class="tag-row" style="margin: -2px 0 12px 0">
+          <span class="card-sub" style="margin-right: 2px">预选</span>
+          <button
+            v-for="p in SERVER_PRESETS" :key="p.url"
+            class="chip" :class="{ plain: !isCurrentServer(p.url) }"
+            :title="p.url" @click="pickServer(p.url)"
+          >{{ p.label }}</button>
+        </div>
+
         <div class="set-row">
           <div class="set-label">
             <div>上游代理</div>
@@ -260,8 +292,8 @@ async function chooseDir() {
         </div>
 
         <div class="tag-row" style="margin-top: 6px">
-          <button class="filled-btn slim" @click="saveNetwork">保存</button>
-          <button class="chip" @click="restartApp">重启生效</button>
+          <button class="filled-btn slim" @click="saveNetwork()">保存</button>
+          <button class="chip" @click="saveAndRestart">保存并重启</button>
         </div>
       </div>
 
@@ -376,7 +408,7 @@ async function chooseDir() {
         </div>
 
         <div class="card-sub">
-          样式：经典半透明 / 磨砂（Windows 11 原生亚克力）/ 液态（流动渐变 + 高光）。改动会实时应用到已打开的窗口。
+          样式：经典（深色玻璃）/ 液态玻璃（实时采样桌面 + 流动高光）。改动会实时应用到已打开的窗口。
         </div>
       </div>
 

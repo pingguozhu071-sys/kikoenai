@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 任务栏字幕：屏幕左下角一行歌词，平时鼠标穿透。
- * 背景同样来自屏幕流实时取样；指针进入时才接收点击，五颗按钮 + 汉堡键升起的播放列表橱窗。
+ * Windows 11 22H2+ 用 DWM Acrylic 原生材质；老系统退回屏幕流采样。
+ * 指针进入时才接收点击，五颗按钮 + 汉堡键升起的播放列表橱窗。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import UiIcon from '../components/UiIcon.vue'
@@ -170,13 +171,6 @@ onUnmounted(() => {
 }
 .tbl.style-classic .glass { opacity: 0.55; filter: blur(10px) brightness(0.75) saturate(1.1); }
 
-.tbl.style-frosted {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
-  border-color: rgba(255, 255, 255, 0.30);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.40), 0 10px 30px rgba(0, 0, 0, 0.35);
-}
-.tbl.style-frosted .glass { opacity: 0.95; }
-
 .tbl.style-liquid {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.26);
@@ -191,8 +185,7 @@ onUnmounted(() => {
   animation: tblSheen 6.5s ease-in-out infinite;
 }
 
-/* 取样坏帧时退回不透明深色玻璃 */
-:global(body.glass-dead) .tbl.style-frosted,
+/* 采样坏帧时（仅非原生 Acrylic 的兜底路径）退回不透明深色玻璃 */
 :global(body.glass-dead) .tbl.style-liquid {
   background: linear-gradient(160deg, rgba(30, 27, 36, 0.90), rgba(12, 11, 16, 0.94));
 }

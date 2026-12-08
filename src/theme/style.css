@@ -418,7 +418,7 @@ body {
 }
 
 .tag-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; align-items: center; }
-.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 16px; }
+.detail-actions { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 16px; }
 
 /* ---------- 收藏页标签 ---------- */
 .library-tabs {
@@ -843,8 +843,10 @@ body.is-fullscreen .app-header { padding-right: 28px; }
 /* 音轨行的下载按钮 */
 .tree-row { display: flex; align-items: center; gap: 2px; }
 .tree-row .tree-track { flex: 1; }
+.tree-folder .tree-dl { margin-left: auto; }
 .tree-dl { width: 30px; height: 30px; opacity: 0; transition: opacity 0.18s; }
-.tree-row:hover .tree-dl { opacity: 1; }
+.tree-row:hover .tree-dl,
+.tree-folder:hover .tree-dl { opacity: 1; }
 
 /* 设置项：开关 */
 .set-row {

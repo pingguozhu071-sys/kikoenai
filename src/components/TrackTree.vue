@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   play: [node: TrackNode]
   download: [node: TrackNode]
+  downloadFolder: [node: TrackNode]
   open: [node: TrackNode]
 }>()
 
@@ -55,6 +56,16 @@ function countLeaves(list: TrackNode[]): number {
   }
   return total
 }
+
+/** 这个文件夹里真正能下载的叶子数（音频/视频/字幕/图片/PDF） */
+function countDownloadable(list: TrackNode[]): number {
+  let total = 0
+  for (const n of list) {
+    if (n.type === 'folder' && n.children) total += countDownloadable(n.children)
+    else if (n.mediaDownloadUrl) total++
+  }
+  return total
+}
 </script>
 
 <template>
@@ -68,6 +79,14 @@ function countLeaves(list: TrackNode[]): number {
           <UiIcon :name="isCollapsed(n, i) ? 'folder' : 'folder_open'" :size="17" />
           <span class="tree-title">{{ n.title }}</span>
           <span class="ext">{{ n.children ? countLeaves(n.children) : 0 }}</span>
+          <button
+            v-if="n.children && countDownloadable(n.children)"
+            class="icon-btn tree-dl"
+            :title="`下载此文件夹（${countDownloadable(n.children)} 个文件）`"
+            @click.stop="emit('downloadFolder', n)"
+          >
+            <UiIcon name="download" :size="15" />
+          </button>
         </div>
         <TrackTree
           v-if="!isCollapsed(n, i) && n.children"
@@ -76,6 +95,7 @@ function countLeaves(list: TrackNode[]): number {
           :current-stream="currentStream"
           @play="(node) => emit('play', node)"
           @download="(node) => emit('download', node)"
+          @download-folder="(node) => emit('downloadFolder', node)"
           @open="(node) => emit('open', node)"
         />
       </template>
