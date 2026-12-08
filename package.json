@@ -1,7 +1,7 @@
 {
   "name": "kikoenai",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Kikoenai — unofficial desktop client for Kikoeru servers (Electron + Vue 3 + Material 3)",
   "license": "SEE LICENSE IN LICENSE",
   "author": "pingguozhu071-sys",
