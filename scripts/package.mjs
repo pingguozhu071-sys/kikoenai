@@ -98,10 +98,14 @@ function main() {
     productName: 'Kikoenai',
     version: pkg.version,
     description: pkg.description,
+    license: pkg.license,
     main: 'electron/main.cjs',
     type: 'commonjs',
   }
   fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(runtimePkg, null, 2))
+  // 应用自身许可证：根目录的 LICENSE 是 Electron 运行时的，别覆盖
+  fs.copyFileSync(path.join(root, 'LICENSE'), path.join(appDir, 'LICENSE'))
+  fs.copyFileSync(path.join(root, 'LICENSE'), path.join(outRoot, 'Kikoenai-LICENSE.txt'))
 
   // 重命名可执行文件
   const exeSrc = path.join(outRoot, 'electron.exe')

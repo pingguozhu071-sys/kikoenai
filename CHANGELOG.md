@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 — 2026-12-11
 
 ### Changed
 
 - Relicensed the current source and future releases under the MIT License. Previously published releases, including `0.6.0`, remain under the license shipped with those releases.
+- No functional changes since 0.6.0.
 
 ## 0.6.0 — 2026-12-09
 
