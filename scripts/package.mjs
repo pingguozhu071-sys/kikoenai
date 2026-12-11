@@ -125,7 +125,7 @@ function main() {
         '--set-product-version', pkg.version,
         '--set-version-string', 'ProductName', 'Kikoenai',
         '--set-version-string', 'FileDescription', 'Kikoenai — ASMR 桌面客户端',
-        '--set-version-string', 'LegalCopyright', 'Copyright (c) 2026. All rights reserved. Licensed under PolyForm Strict 1.0.0.',
+        '--set-version-string', 'LegalCopyright', 'Copyright (c) 2026 pingguozhu071-sys. Licensed under the MIT License.',
       ], { stdio: 'inherit' })
       console.log('已写入 exe 图标与版本信息')
     } catch (e) {

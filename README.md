@@ -162,11 +162,11 @@ All settings live in the app: **Settings → Server & network / Downloads / Clos
 
 ## License
 
-**PolyForm Strict License 1.0.0** — see [LICENSE](LICENSE).
+**MIT License** — see [LICENSE](LICENSE).
 
-In short: you may use this software for **noncommercial** purposes only. You may **not** distribute it and you may **not** make changes or derivative works. Because the license forbids modifications, this project does not accept code contributions.
+In short: you may use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies, including commercial and closed-source products, provided the copyright and permission notice are retained. The software is provided "as is", without warranty.
 
-If you need different terms, contact the author.
+Contributions are welcome under the same MIT terms. Previously published releases, including `v0.6.0`, remain under the license shipped with those releases; MIT applies to the current source and future releases. Third-party components keep their own licenses — see below.
 
 ## Third-party notices
 
